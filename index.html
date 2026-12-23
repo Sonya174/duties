@@ -1,0 +1,286 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>График дежурств</title>
+  <script src="https://telegram.org"></script>
+  <style>
+    body {
+      font-family: -apple-system, BlinkMacSystemFont, sans-serif;
+      background-color: var(--tg-theme-bg-color, #181818);
+      color: var(--tg-theme-text-color, #ffffff);
+      margin: 0;
+      padding: 16px;
+    }
+    .header {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      margin-bottom: 6px;
+    }
+    h2 { margin: 0; font-size: 20px; }
+    .hint { font-size: 12px; color: #8b949e; margin-bottom: 14px; }
+    .role-badge {
+      font-size: 12px;
+      padding: 4px 10px;
+      border-radius: 12px;
+      background: #2ea04333;
+      color: #3fb950;
+      font-weight: 500;
+    }
+    .role-badge.viewer { background: #8b949e33; color: #8b949e; }
+    .card {
+      background: var(--tg-theme-secondary-bg-color, #242424);
+      border-radius: 12px;
+      padding: 12px 16px;
+      margin-bottom: 10px;
+    }
+    .card-top {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 12px;
+    }
+    .name-box {
+      cursor: pointer;
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      user-select: none;
+    }
+    .name { font-size: 16px; font-weight: 500; }
+    .count-pill {
+      font-size: 12px;
+      color: #8b949e;
+      background: #333;
+      padding: 2px 6px;
+      border-radius: 6px;
+    }
+    .dots {
+      display: grid;
+      grid-template-columns: repeat(5, 26px);
+      gap: 6px;
+      flex-shrink: 0;
+    }
+    .dot {
+      width: 26px;
+      height: 26px;
+      border-radius: 7px;
+      border: 2px solid #555;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      font-size: 14px;
+      user-select: none;
+      box-sizing: border-box;
+    }
+    .dot.editable { cursor: pointer; }
+    .dot.active { background-color: #2ea043; border-color: #2ea043; color: white; }
+    .card.exempt { opacity: 0.45; }
+    .dot.exempt-dot { border-color: #444; color: #777; font-size: 12px; }
+    .dates-panel {
+      display: none;
+      margin-top: 10px;
+      padding-top: 10px;
+      border-top: 1px solid #333;
+      font-size: 13px;
+      color: #bbb;
+      flex-wrap: wrap;
+      gap: 6px;
+    }
+    .card.open .dates-panel { display: flex; }
+    .date-tag {
+      background: #303030;
+      padding: 4px 8px;
+      border-radius: 6px;
+      color: #e6edf3;
+    }
+    .date-tag.editable { cursor: pointer; border: 1px dashed #555; }
+  </style>
+</head>
+<body>
+
+  <div class="header">
+    <h2>🧹 График дежурств</h2>
+    <span id="roleBadge" class="role-badge viewer">Загрузка...</span>
+  </div>
+  <div class="hint">Нажмите на фамилию, чтобы посмотреть даты дежурств</div>
+  <div id="list"></div>
+
+  <script type="module">
+    const fbBase = "https://gstatic.com";
+    const { initializeApp } = await import(fbBase + "firebase-app.js");
+    const { getDatabase, ref, set, onValue } = await import(fbBase + "firebase-database.js");
+
+    // ================= НАСТРОЙКИ =================
+    // Впишите в квадратные скобки через запятую ваш Telegram ID и ID старосты:
+    const ADMINS =[1617790266]; 
+
+    // Ваша база Firebase (уже вписана):
+    const DB_URL = "https://duties-8dbdb-default-rtdb.europe-west1.firebasedatabase.app";
+
+    // Количество клеточек на человека:
+    const MAX_DUTIES = 10;
+    // =============================================
+
+    const tg = window.Telegram.WebApp;
+    tg.expand();
+
+    const currentUserId = tg.initDataUnsafe?.user?.id;
+    const isAdmin = ADMINS.includes(currentUserId);
+
+    const badge = document.getElementById('roleBadge');
+    if (isAdmin) {
+      badge.textContent = "Режим редактора";
+      badge.className = "role-badge";
+    } else {
+      badge.textContent = "Только просмотр";
+      badge.className = "role-badge viewer";
+    }
+
+    const app = initializeApp({ databaseURL: DB_URL });
+    const db = getDatabase(app);
+    const dutiesRef = ref(db, 'duties_v2');
+
+    const students = [
+      { name: "Азеев", exempt: true },
+      { name: "Богданов", exempt: false },
+      { name: "Валеев", exempt: false },
+      { name: "Герцог", exempt: false },
+      { name: "Гончарова", exempt: true },
+      { name: "Гордеев", exempt: false },
+      { name: "Григорьев", exempt: false },
+      { name: "Гринфельд", exempt: false },
+      { name: "Захаров", exempt: false },
+      { name: "Корочкин", exempt: false },
+      { name: "Кузнецов", exempt: false },
+      { name: "Макаров", exempt: false },
+      { name: "Никитин", exempt: false },
+      { name: "Новокрещенов", exempt: false },
+      { name: "Петрунин", exempt: false },
+      { name: "Рянтялите", exempt: false },
+      { name: "Сайдахматов", exempt: false },
+      { name: "Самоявцев", exempt: false },
+      { name: "Саночкин", exempt: false },
+      { name: "Устинова", exempt: true },
+      { name: "Федотов", exempt: false },
+      { name: "Хачатрян", exempt: false },
+      { name: "Хисамов", exempt: false },
+      { name: "Цыпуштанова", exempt: true },
+      { name: "Чернов", exempt: false },
+      { name: "Чернышёв", exempt: false },
+      { name: "Шибанов", exempt: false }
+    ];
+
+    let saved = {};
+    let openedCards = new Set();
+
+    function getTodayStr() {
+      const now = new Date();
+      const day = String(now.getDate()).padStart(2, '0');
+      const month = String(now.getMonth() + 1).padStart(2, '0');
+      return `${day}.${month}`;
+    }
+
+    onValue(dutiesRef, (snapshot) => {
+      saved = snapshot.val() || {};
+      render();
+    });
+
+    function render() {
+      const list = document.getElementById('list');
+      list.innerHTML = '';
+
+      students.forEach(st => {
+        const card = document.createElement('div');
+        const isOpen = openedCards.has(st.name);
+        card.className = 'card' + (st.exempt ? ' exempt' : '') + (isOpen ? ' open' : '');
+        const datesList = Array.isArray(saved[st.name]) ? saved[st.name] : [];
+
+        let dotsHtml = '';
+        for (let i = 0; i < MAX_DUTIES; i++) {
+          if (st.exempt) {
+            dotsHtml += `<div class="dot exempt-dot">✕</div>`;
+          } else {
+            const isActive = i < datesList.length;
+            dotsHtml += `<div class="dot ${isActive ? 'active' : ''} ${isAdmin ? 'editable' : ''}" data-name="${st.name}" data-idx="${i}">${isActive ? '✓' : ''}</div>`;
+          }
+        }
+
+        let datesPanelHtml = '';
+        if (!st.exempt) {
+          if (datesList.length === 0) {
+            datesPanelHtml = `<span>Пока не дежурил(а)</span>`;
+          } else {
+            datesPanelHtml = datesList.map((d, idx) => 
+              `<span class="date-tag ${isAdmin ? 'editable' : ''}" data-name="${st.name}" data-idx="${idx}">${idx + 1}-е: <b>${d}</b></span>`
+            ).join('');
+          }
+        }
+
+        card.innerHTML = `
+          <div class="card-top">
+            <div class="name-box" data-toggle="${st.name}">
+              <span class="name">${st.name}</span>
+              ${!st.exempt && datesList.length > 0 ? `<span class="count-pill">${datesList.length}</span>` : ''}
+            </div>
+            <div class="dots">${dotsHtml}</div>
+          </div>
+          ${!st.exempt ? `<div class="dates-panel">${datesPanelHtml}</div>` : ''}
+        `;
+        list.appendChild(card);
+      });
+
+      document.querySelectorAll('.name-box').forEach(box => {
+        box.addEventListener('click', () => {
+          const name = box.dataset.toggle;
+          const student = students.find(s => s.name === name);
+          if (student && student.exempt) return;
+          if (openedCards.has(name)) {
+            openedCards.delete(name);
+          } else {
+            openedCards.add(name);
+          }
+          render();
+        });
+      });
+
+      if (isAdmin) {
+        document.querySelectorAll('.dot.editable').forEach(dot => {
+          dot.addEventListener('click', () => {
+            const name = dot.dataset.name;
+            const index = Number(dot.dataset.idx);
+            const currentDates = Array.isArray(saved[name]) ? [...saved[name]] : [];
+
+            if (index < currentDates.length) {
+              const dateToRemove = currentDates[index];
+              if (confirm(`Удалить отметку за ${dateToRemove} у ${name}?`)) {
+                currentDates.splice(index, 1);
+                set(ref(db, 'duties_v2/' + name), currentDates);
+              }
+            } else {
+              currentDates.push(getTodayStr());
+              set(ref(db, 'duties_v2/' + name), currentDates);
+              if (tg.HapticFeedback) tg.HapticFeedback.impactOccurred('light');
+            }
+          });
+        });
+
+        document.querySelectorAll('.date-tag.editable').forEach(tag => {
+          tag.addEventListener('click', () => {
+            const name = tag.dataset.name;
+            const index = Number(tag.dataset.idx);
+            const currentDates = [...saved[name]];
+            const newDate = prompt(`Изменить дату дежурства для ${name}:`, currentDates[index]);
+            if (newDate && newDate.trim() !== '') {
+              currentDates[index] = newDate.trim();
+              set(ref(db, 'duties_v2/' + name), currentDates);
+            }
+          });
+        });
+      }
+    }
+  </script>
+</body>
+</html>
