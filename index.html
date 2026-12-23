@@ -111,21 +111,18 @@
   <div id="list"></div>
 
   <script type="module">
-    const fbBase = "https://" + "www." + "gstatic.com" + "/firebasejs/10.8.0/";
-    const { initializeApp } = await import(fbBase + "firebase-app.js");
-    const { getDatabase, ref, set, onValue } = await import(fbBase + "firebase-database.js");
+    const ADMINS = new Set();
+    ADMINS.add(1617790266);
+    // Чтобы добавить старосту, добавьте ниже строчку: ADMINS.add(ID_СТАРОСТЫ);
 
-    // ================= НАСТРОЙКИ =================
-    const ADMINS = [ 1617790266 ];
     const DB_URL = "https://" + "duties-8dbdb-default-rtdb.europe-west1.firebasedatabase.app";
     const MAX_DUTIES = 10;
-    // =============================================
 
     const tg = window.Telegram?.WebApp;
     if (tg) tg.expand();
 
     const currentUserId = tg?.initDataUnsafe?.user?.id;
-    const isAdmin = ADMINS.includes(currentUserId);
+    const isAdmin = ADMINS.has(currentUserId);
 
     const badge = document.getElementById('roleBadge');
     if (isAdmin) {
@@ -135,10 +132,6 @@
       badge.textContent = "Только просмотр";
       badge.className = "role-badge viewer";
     }
-
-    const app = initializeApp({ databaseURL: DB_URL });
-    const db = getDatabase(app);
-    const dutiesRef = ref(db, 'duties_v2');
 
     const students = [
       { name: "Азеев", exempt: true },
@@ -172,18 +165,16 @@
 
     let saved = {};
     let openedCards = new Set();
+    let db = null;
+    let dbRef = null;
+    let dbSet = null;
 
     function getTodayStr() {
       const now = new Date();
       const day = String(now.getDate()).padStart(2, '0');
       const month = String(now.getMonth() + 1).padStart(2, '0');
-      return `${day}.${month}`;
+      return day + '.' + month;
     }
-
-    onValue(dutiesRef, (snapshot) => {
-      saved = snapshot.val() || {};
-      render();
-    });
 
     function render() {
       const list = document.getElementById('list');
@@ -198,34 +189,32 @@
         let dotsHtml = '';
         for (let i = 0; i < MAX_DUTIES; i++) {
           if (st.exempt) {
-            dotsHtml += `<div class="dot exempt-dot">✕</div>`;
+            dotsHtml += '<div class="dot exempt-dot">✕</div>';
           } else {
             const isActive = i < datesList.length;
-            dotsHtml += `<div class="dot ${isActive ? 'active' : ''} ${isAdmin ? 'editable' : ''}" data-name="${st.name}" data-idx="${i}">${isActive ? '✓' : ''}</div>`;
+            const activeClass = isActive ? 'active' : '';
+            const editClass = isAdmin ? 'editable' : '';
+            const mark = isActive ? '✓' : '';
+            dotsHtml += '<div class="dot ' + activeClass + ' ' + editClass + '" data-name="' + st.name + '" data-idx="' + i + '">' + mark + '</div>';
           }
         }
 
         let datesPanelHtml = '';
         if (!st.exempt) {
           if (datesList.length === 0) {
-            datesPanelHtml = `<span>Пока не дежурил(а)</span>`;
+            datesPanelHtml = '<span>Пока не дежурил(а)</span>';
           } else {
-            datesPanelHtml = datesList.map((d, idx) => 
-              `<span class="date-tag ${isAdmin ? 'editable' : ''}" data-name="${st.name}" data-idx="${idx}">${idx + 1}-е: <b>${d}</b></span>`
-            ).join('');
+            datesPanelHtml = datesList.map((d, idx) => {
+              const editClass = isAdmin ? 'editable' : '';
+              return '<span class="date-tag ' + editClass + '" data-name="' + st.name + '" data-idx="' + idx + '">' + (idx + 1) + '-е: <b>' + d + '</b></span>';
+            }).join('');
           }
         }
 
-        card.innerHTML = `
-          <div class="card-top">
-            <div class="name-box" data-toggle="${st.name}">
-              <span class="name">${st.name}</span>
-              ${!st.exempt && datesList.length > 0 ? `<span class="count-pill">${datesList.length}</span>` : ''}
-            </div>
-            <div class="dots">${dotsHtml}</div>
-          </div>
-          ${!st.exempt ? `<div class="dates-panel">${datesPanelHtml}</div>` : ''}
-        `;
+        const pillHtml = (!st.exempt && datesList.length > 0) ? '<span class="count-pill">' + datesList.length + '</span>' : '';
+        const panelHtml = !st.exempt ? '<div class="dates-panel">' + datesPanelHtml + '</div>' : '';
+
+        card.innerHTML = '<div class="card-top"><div class="name-box" data-toggle="' + st.name + '"><span class="name">' + st.name + '</span>' + pillHtml + '</div><div class="dots">' + dotsHtml + '</div></div>' + panelHtml;
         list.appendChild(card);
       });
 
@@ -243,7 +232,7 @@
         });
       });
 
-      if (isAdmin) {
+      if (isAdmin && db && dbRef && dbSet) {
         document.querySelectorAll('.dot.editable').forEach(dot => {
           dot.addEventListener('click', () => {
             const name = dot.dataset.name;
@@ -252,13 +241,13 @@
 
             if (index < currentDates.length) {
               const dateToRemove = currentDates[index];
-              if (confirm(`Удалить отметку за ${dateToRemove} у ${name}?`)) {
+              if (confirm('Удалить отметку за ' + dateToRemove + ' у ' + name + '?')) {
                 currentDates.splice(index, 1);
-                set(ref(db, 'duties_v2/' + name), currentDates);
+                dbSet(dbRef(db, 'duties_v2/' + name), currentDates);
               }
             } else {
               currentDates.push(getTodayStr());
-              set(ref(db, 'duties_v2/' + name), currentDates);
+              dbSet(dbRef(db, 'duties_v2/' + name), currentDates);
               if (tg?.HapticFeedback) tg.HapticFeedback.impactOccurred('light');
             }
           });
@@ -269,15 +258,31 @@
             const name = tag.dataset.name;
             const index = Number(tag.dataset.idx);
             const currentDates = [...saved[name]];
-            const newDate = prompt(`Изменить дату дежурства для ${name}:`, currentDates[index]);
+            const newDate = prompt('Изменить дату дежурства для ' + name + ':', currentDates[index]);
             if (newDate && newDate.trim() !== '') {
               currentDates[index] = newDate.trim();
-              set(ref(db, 'duties_v2/' + name), currentDates);
+              dbSet(dbRef(db, 'duties_v2/' + name), currentDates);
             }
           });
         });
       }
     }
+
+    render();
+
+    const fbBase = "https://" + "www." + "gstatic.com" + "/firebasejs/10.8.0/";
+    const { initializeApp } = await import(fbBase + "firebase-app.js");
+    const { getDatabase, ref, set, onValue } = await import(fbBase + "firebase-database.js");
+
+    const app = initializeApp({ databaseURL: DB_URL });
+    db = getDatabase(app);
+    dbRef = ref;
+    dbSet = set;
+
+    onValue(ref(db, 'duties_v2'), (snapshot) => {
+      saved = snapshot.val() || {};
+      render();
+    });
   </script>
 </body>
 </html>
