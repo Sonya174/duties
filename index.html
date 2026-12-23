@@ -4,27 +4,25 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>График дежурств</title>
-  <script>
-    document.write('<scr' + 'ipt src="https://' + 'telegram.org' + '/js/telegram-web-app.js"></scr' + 'ipt>');
-  </script>
+  <script src="https://telegram.org/js/telegram-web-app.js"></script>
   <style>
     body {
       font-family: -apple-system, BlinkMacSystemFont, sans-serif;
-      background-color: var(--tg-theme-bg-color, #181818);
+      background: var(--tg-theme-bg-color, #181818);
       color: var(--tg-theme-text-color, #ffffff);
       margin: 0;
       padding: 16px;
     }
-    .container {
-      max-width: 540px;
-    }
+    .container { max-width: 540px; }
     .header {
       display: flex;
       justify-content: space-between;
       align-items: center;
       margin-bottom: 6px;
+      gap: 8px;
     }
     h2 { margin: 0; font-size: 20px; }
+    .header-actions { display: flex; align-items: center; gap: 8px; }
     .hint { font-size: 12px; color: #8b949e; margin-bottom: 14px; }
     .role-badge {
       font-size: 12px;
@@ -33,8 +31,58 @@
       background: #2ea04333;
       color: #3fb950;
       font-weight: 500;
+      white-space: nowrap;
     }
     .role-badge.viewer { background: #8b949e33; color: #8b949e; }
+    .access-btn {
+      font-size: 12px;
+      padding: 4px 10px;
+      border-radius: 12px;
+      background: #30363d;
+      color: #e6edf3;
+      border: 1px solid #484f58;
+      cursor: pointer;
+      white-space: nowrap;
+    }
+    .access-panel {
+      display: none;
+      background: #242424;
+      border: 1px solid #383838;
+      border-radius: 12px;
+      padding: 14px;
+      margin-bottom: 14px;
+    }
+    .access-panel.open { display: block; }
+    .access-form { display: flex; gap: 8px; margin: 8px 0 10px; }
+    .access-input {
+      flex: 1;
+      background: #181818;
+      border: 1px solid #444;
+      color: #ffffff;
+      padding: 8px 10px;
+      border-radius: 8px;
+      font-size: 14px;
+    }
+    .access-add {
+      background: #2ea043;
+      color: #ffffff;
+      border: none;
+      padding: 8px 14px;
+      border-radius: 8px;
+      font-weight: 500;
+      cursor: pointer;
+    }
+    .editors-list { display: flex; flex-wrap: wrap; gap: 6px; }
+    .editor-chip {
+      background: #303030;
+      padding: 4px 10px;
+      border-radius: 8px;
+      font-size: 13px;
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+    .editor-del { color: #ff7b72; cursor: pointer; font-weight: bold; }
     .card {
       background: var(--tg-theme-secondary-bg-color, #242424);
       border-radius: 10px;
@@ -63,10 +111,7 @@
       padding: 2px 6px;
       border-radius: 6px;
     }
-    .dots-wrapper {
-      overflow-x: auto;
-      padding-bottom: 2px;
-    }
+    .dots-wrapper { overflow-x: auto; padding-bottom: 2px; }
     .dots {
       display: grid;
       grid-template-columns: repeat(10, 26px);
@@ -86,7 +131,7 @@
       box-sizing: border-box;
     }
     .dot.editable { cursor: pointer; }
-    .dot.active { background-color: #2ea043; border-color: #2ea043; color: white; }
+    .dot.active { background: #2ea043; border-color: #2ea043; color: #ffffff; }
     .card.exempt { opacity: 0.45; }
     .dot.exempt-dot { border-color: #444; color: #777; font-size: 11px; }
     .dates-panel {
@@ -110,189 +155,177 @@
   </style>
 </head>
 <body>
-
   <div class="container">
     <div class="header">
       <h2>🧹 График дежурств</h2>
-      <span id="roleBadge" class="role-badge viewer">Загрузка...</span>
+      <div class="header-actions">
+        <button id="accessBtn" class="access-btn" style="display:none;">Доступ ⚙️</button>
+        <span id="roleBadge" class="role-badge viewer">Загрузка...</span>
+      </div>
     </div>
     <div class="hint">Нажмите на фамилию, чтобы посмотреть даты дежурств</div>
+    <div id="accessPanel" class="access-panel">
+      <div style="font-size:14px;font-weight:600;">Кому разрешено редактировать (Telegram ID):</div>
+      <div class="access-form">
+        <input type="number" id="newEditorInput" class="access-input" placeholder="Например: 987654321">
+        <button id="addEditorBtn" class="access-add">Добавить</button>
+      </div>
+      <div id="editorsList" class="editors-list"></div>
+    </div>
     <div id="list"></div>
   </div>
 
   <script type="module">
-    const ADMINS = new Set();
-    ADMINS.add(1617790266);
-    // Чтобы добавить старосту, добавьте ниже строчку: ADMINS.add(ID_СТАРОСТЫ);
+    import { initializeApp } from "https://www.gstatic.com/firebasejs/10.8.0/firebase-app.js";
+    import { getDatabase, ref, set, onValue } from "https://www.gstatic.com/firebasejs/10.8.0/firebase-database.js";
 
-    const DB_URL = "https://" + "duties-8dbdb-default-rtdb.europe-west1.firebasedatabase.app";
+    const SUPER_ADMIN = 1617790266;
+    const DB_URL = "https://duties-8dbdb-default-rtdb.europe-west1.firebasedatabase.app";
     const MAX_DUTIES = 10;
+    const exemptList = new Set(["Азеев", "Гончарова", "Устинова", "Цыпуштанова"]);
+    const names = ["Азеев","Богданов","Валеев","Герцог","Гончарова","Гордеев","Григорьев","Гринфельд","Захаров","Корочкин","Кузнецов","Макаров","Никитин","Новокрещенов","Петрунин","Рянтялите","Сайдахматов","Самоявцев","Саночкин","Устинова","Федотов","Хачатрян","Хисамов","Цыпуштанова","Чернов","Чернышёв","Шибанов"];
 
     const tg = window.Telegram?.WebApp;
     if (tg) tg.expand();
-
-    const currentUserId = tg?.initDataUnsafe?.user?.id;
-    const isAdmin = ADMINS.has(currentUserId);
+    const uid = tg?.initDataUnsafe?.user?.id;
+    const isSuper = (uid === SUPER_ADMIN);
+    let editors = [], isAdmin = isSuper, saved = {}, opened = new Set(), db, dbRef, dbSet;
 
     const badge = document.getElementById('roleBadge');
-    if (isAdmin) {
-      badge.textContent = "Режим редактора";
-      badge.className = "role-badge";
-    } else {
-      badge.textContent = "Только просмотр";
-      badge.className = "role-badge viewer";
+    const accessBtn = document.getElementById('accessBtn');
+    if (isSuper) {
+      accessBtn.style.display = 'inline-block';
+      accessBtn.onclick = () => document.getElementById('accessPanel').classList.toggle('open');
     }
 
-    const students = [
-      { name: "Азеев", exempt: true },
-      { name: "Богданов", exempt: false },
-      { name: "Валеев", exempt: false },
-      { name: "Герцог", exempt: false },
-      { name: "Гончарова", exempt: true },
-      { name: "Гордеев", exempt: false },
-      { name: "Григорьев", exempt: false },
-      { name: "Гринфельд", exempt: false },
-      { name: "Захаров", exempt: false },
-      { name: "Корочкин", exempt: false },
-      { name: "Кузнецов", exempt: false },
-      { name: "Макаров", exempt: false },
-      { name: "Никитин", exempt: false },
-      { name: "Новокрещенов", exempt: false },
-      { name: "Петрунин", exempt: false },
-      { name: "Рянтялите", exempt: false },
-      { name: "Сайдахматов", exempt: false },
-      { name: "Самоявцев", exempt: false },
-      { name: "Саночкин", exempt: false },
-      { name: "Устинова", exempt: true },
-      { name: "Федотов", exempt: false },
-      { name: "Хачатрян", exempt: false },
-      { name: "Хисамов", exempt: false },
-      { name: "Цыпуштанова", exempt: true },
-      { name: "Чернов", exempt: false },
-      { name: "Чернышёв", exempt: false },
-      { name: "Шибанов", exempt: false }
-    ];
-
-    let saved = {};
-    let openedCards = new Set();
-    let db = null;
-    let dbRef = null;
-    let dbSet = null;
-
-    function getTodayStr() {
-      const now = new Date();
-      const day = String(now.getDate()).padStart(2, '0');
-      const month = String(now.getMonth() + 1).padStart(2, '0');
-      return day + '.' + month;
+    function updateRole() {
+      isAdmin = isSuper || editors.includes(uid);
+      badge.textContent = isAdmin ? "Режим редактора" : "Только просмотр";
+      badge.className = isAdmin ? "role-badge" : "role-badge viewer";
     }
+
+    function renderEditors() {
+      if (!isSuper) return;
+      const box = document.getElementById('editorsList');
+      box.innerHTML = editors.length ? '' : '<span style="font-size:12px;color:#8b949e;">Пока добавлены только вы</span>';
+      editors.forEach(id => {
+        const chip = document.createElement('div');
+        chip.className = 'editor-chip';
+        chip.textContent = 'ID: ' + id + ' ';
+        const del = document.createElement('span');
+        del.className = 'editor-del';
+        del.textContent = '✕';
+        del.onclick = () => dbSet && dbSet(dbRef(db, 'editors_list'), editors.filter(x => x !== id));
+        chip.appendChild(del);
+        box.appendChild(chip);
+      });
+    }
+
+    document.getElementById('addEditorBtn').onclick = () => {
+      const inp = document.getElementById('newEditorInput');
+      const v = Number(inp.value.trim());
+      if (v && !editors.includes(v) && v !== SUPER_ADMIN && dbSet) {
+        dbSet(dbRef(db, 'editors_list'), editors.concat([v]));
+      }
+      inp.value = '';
+    };
+
+    const today = () => {
+      const d = new Date();
+      return String(d.getDate()).padStart(2,'0') + '.' + String(d.getMonth()+1).padStart(2,'0');
+    };
 
     function render() {
       const list = document.getElementById('list');
       list.innerHTML = '';
-
-      students.forEach(st => {
+      names.forEach(name => {
+        const isEx = exemptList.has(name);
+        const dates = Array.isArray(saved[name]) ? saved[name] : [];
         const card = document.createElement('div');
-        const isOpen = openedCards.has(st.name);
-        card.className = 'card' + (st.exempt ? ' exempt' : '') + (isOpen ? ' open' : '');
-        const datesList = Array.isArray(saved[st.name]) ? saved[st.name] : [];
+        card.className = 'card' + (isEx ? ' exempt' : '') + (opened.has(name) ? ' open' : '');
 
-        let dotsHtml = '';
+        const top = document.createElement('div');
+        top.className = 'card-top';
+        const nBox = document.createElement('div');
+        nBox.className = 'name-box';
+        nBox.onclick = () => { if (!isEx) { opened.has(name) ? opened.delete(name) : opened.add(name); render(); } };
+        const nSpan = document.createElement('span');
+        nSpan.className = 'name';
+        nSpan.textContent = name;
+        nBox.appendChild(nSpan);
+        if (!isEx && dates.length) {
+          const pill = document.createElement('span');
+          pill.className = 'count-pill';
+          pill.textContent = dates.length;
+          nBox.appendChild(pill);
+        }
+
+        const wrap = document.createElement('div');
+        wrap.className = 'dots-wrapper';
+        const dots = document.createElement('div');
+        dots.className = 'dots';
         for (let i = 0; i < MAX_DUTIES; i++) {
-          if (st.exempt) {
-            dotsHtml += '<div class="dot exempt-dot">✕</div>';
+          const dot = document.createElement('div');
+          if (isEx) {
+            dot.className = 'dot exempt-dot';
+            dot.textContent = '✕';
           } else {
-            const isActive = i < datesList.length;
-            const activeClass = isActive ? 'active' : '';
-            const editClass = isAdmin ? 'editable' : '';
-            const mark = isActive ? '✓' : '';
-            dotsHtml += '<div class="dot ' + activeClass + ' ' + editClass + '" data-name="' + st.name + '" data-idx="' + i + '">' + mark + '</div>';
+            const act = i < dates.length;
+            dot.className = 'dot' + (act ? ' active' : '') + (isAdmin ? ' editable' : '');
+            dot.textContent = act ? '✓' : '';
+            if (isAdmin) dot.onclick = () => {
+              if (!dbSet) return;
+              const cur = dates.slice();
+              if (i < cur.length) {
+                if (confirm('Удалить отметку за ' + cur[i] + ' у ' + name + '?')) {
+                  cur.splice(i, 1);
+                  dbSet(dbRef(db, 'duties_v2/' + name), cur);
+                }
+              } else {
+                cur.push(today());
+                dbSet(dbRef(db, 'duties_v2/' + name), cur);
+                tg?.HapticFeedback?.impactOccurred('light');
+              }
+            };
           }
+          dots.appendChild(dot);
         }
+        wrap.appendChild(dots);
+        top.append(nBox, wrap);
+        card.appendChild(top);
 
-        let datesPanelHtml = '';
-        if (!st.exempt) {
-          if (datesList.length === 0) {
-            datesPanelHtml = '<span>Пока не дежурил(а)</span>';
-          } else {
-            datesPanelHtml = datesList.map((d, idx) => {
-              const editClass = isAdmin ? 'editable' : '';
-              return '<span class="date-tag ' + editClass + '" data-name="' + st.name + '" data-idx="' + idx + '">' + (idx + 1) + '-е: <b>' + d + '</b></span>';
-            }).join('');
-          }
+        if (!isEx) {
+          const panel = document.createElement('div');
+          panel.className = 'dates-panel';
+          if (!dates.length) panel.textContent = 'Пока не дежурил(а)';
+          else dates.forEach((d, idx) => {
+            const tag = document.createElement('span');
+            tag.className = 'date-tag' + (isAdmin ? ' editable' : '');
+            tag.textContent = (idx + 1) + '-е: ' + d;
+            if (isAdmin) tag.onclick = () => {
+              const nd = prompt('Изменить дату для ' + name + ':', d);
+              if (nd && nd.trim() && dbSet) {
+                const cur = dates.slice();
+                cur[idx] = nd.trim();
+                dbSet(dbRef(db, 'duties_v2/' + name), cur);
+              }
+            };
+            panel.appendChild(tag);
+          });
+          card.appendChild(panel);
         }
-
-        const pillHtml = (!st.exempt && datesList.length > 0) ? '<span class="count-pill">' + datesList.length + '</span>' : '';
-        const panelHtml = !st.exempt ? '<div class="dates-panel">' + datesPanelHtml + '</div>' : '';
-
-        card.innerHTML = '<div class="card-top"><div class="name-box" data-toggle="' + st.name + '"><span class="name">' + st.name + '</span>' + pillHtml + '</div><div class="dots-wrapper"><div class="dots">' + dotsHtml + '</div></div></div>' + panelHtml;
         list.appendChild(card);
       });
-
-      document.querySelectorAll('.name-box').forEach(box => {
-        box.addEventListener('click', () => {
-          const name = box.dataset.toggle;
-          const student = students.find(s => s.name === name);
-          if (student && student.exempt) return;
-          if (openedCards.has(name)) {
-            openedCards.delete(name);
-          } else {
-            openedCards.add(name);
-          }
-          render();
-        });
-      });
-
-      if (isAdmin && db && dbRef && dbSet) {
-        document.querySelectorAll('.dot.editable').forEach(dot => {
-          dot.addEventListener('click', () => {
-            const name = dot.dataset.name;
-            const index = Number(dot.dataset.idx);
-            const currentDates = Array.isArray(saved[name]) ? [...saved[name]] : [];
-
-            if (index < currentDates.length) {
-              const dateToRemove = currentDates[index];
-              if (confirm('Удалить отметку за ' + dateToRemove + ' у ' + name + '?')) {
-                currentDates.splice(index, 1);
-                dbSet(dbRef(db, 'duties_v2/' + name), currentDates);
-              }
-            } else {
-              currentDates.push(getTodayStr());
-              dbSet(dbRef(db, 'duties_v2/' + name), currentDates);
-              if (tg?.HapticFeedback) tg.HapticFeedback.impactOccurred('light');
-            }
-          });
-        });
-
-        document.querySelectorAll('.date-tag.editable').forEach(tag => {
-          tag.addEventListener('click', () => {
-            const name = tag.dataset.name;
-            const index = Number(tag.dataset.idx);
-            const currentDates = [...saved[name]];
-            const newDate = prompt('Изменить дату дежурства для ' + name + ':', currentDates[index]);
-            if (newDate && newDate.trim() !== '') {
-              currentDates[index] = newDate.trim();
-              dbSet(dbRef(db, 'duties_v2/' + name), currentDates);
-            }
-          });
-        });
-      }
     }
 
+    updateRole();
     render();
 
-    const fbBase = "https://" + "www." + "gstatic.com" + "/firebasejs/10.8.0/";
-    const { initializeApp } = await import(fbBase + "firebase-app.js");
-    const { getDatabase, ref, set, onValue } = await import(fbBase + "firebase-database.js");
+    db = getDatabase(initializeApp({ databaseURL: DB_URL }));
+    dbRef = ref; dbSet = set;
 
-    const app = initializeApp({ databaseURL: DB_URL });
-    db = getDatabase(app);
-    dbRef = ref;
-    dbSet = set;
-
-    onValue(ref(db, 'duties_v2'), (snapshot) => {
-      saved = snapshot.val() || {};
-      render();
-    });
+    onValue(ref(db, 'duties_v2'), s => { saved = s.val() || {}; render(); });
+    onValue(ref(db, 'editors_list'), s => { editors = Array.isArray(s.val()) ? s.val() : []; updateRole(); renderEditors(); render(); });
   </script>
 </body>
 </html>
